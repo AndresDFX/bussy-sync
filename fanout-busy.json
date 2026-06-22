@@ -1,0 +1,886 @@
+{
+  "name": "fanout-busy",
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        400
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "IF dest G1 (skip if source is G1)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-g1-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "google:g1",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "IF dest O1 (skip if source is O1)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-o1-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "outlook:o1",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "G1 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSourceId={{ $json.sourceId }}"
+            },
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSource={{ $json.sourceKey }}"
+            },
+            {
+              "name": "showDeleted",
+              "value": "false"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_GOOGLE_G1_CRED_ID",
+          "name": "Google G1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "G1 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        120
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// G1 Prepare (destino = Google Calendar).\n// Mezcla el payload normalizado (de 'IF dest G1 (skip if source is G1)') con el\n// resultado del lookup 'G1 Find Mirror' ($json = events.list response) y NORMALIZA\n// zona/dateTime al formato que exige Google: timeZone IANA + dateTime de hora local\n// (Google acepta dateTime con o sin offset, pero forzamos local sin offset + IANA tz\n// para evitar arrastrar nombres Windows o desfases cuando el origen es Outlook).\n\n// --- Mapa Windows -> IANA (amplialo segun tus buzones) ---\nconst WIN_TO_IANA = {\n  'SA Pacific Standard Time': 'America/Bogota',\n  'Eastern Standard Time': 'America/New_York',\n  'Central Standard Time': 'America/Chicago',\n  'Mountain Standard Time': 'America/Denver',\n  'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'Etc/UTC'\n};\nconst IANA_SET = new Set(Object.values(WIN_TO_IANA));\nconst DEFAULT_TZ = 'America/Bogota';\n\nfunction toIanaTz(tz) {\n  if (!tz) return DEFAULT_TZ;\n  if (WIN_TO_IANA[tz]) return WIN_TO_IANA[tz];      // venia en Windows -> traducir\n  if (IANA_SET.has(tz) || tz.indexOf('/') !== -1) return tz; // ya es IANA\n  return DEFAULT_TZ;                                  // desconocido -> fallback\n}\n\n// Quita el offset/Z de un RFC3339 dejando 'YYYY-MM-DDTHH:mm:ss' (hora local de pared).\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  // recorta milisegundos\n  s = s.replace(/\\.[0-9]+/, '');\n  // quita Z o +/-HH:MM al final\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest G1 (skip if source is G1)').item.json;\nconst items = ($json.items) || [];\nconst existing = items.length > 0 ? items[0] : null;\n\nconst ianaTz = toIanaTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: ianaTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "G1 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1320,
+        120
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "G1 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        0
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {}
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_GOOGLE_G1_CRED_ID",
+          "name": "Google G1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "G1 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        160
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\\n  \"transparency\": \"opaque\",\\n  \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"outOfOfficeProperties\": {\\n    \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\",\\n    \"declineMessage\": \"Ocupado (sincronizado).\"\\n  }\\n}",
+        "options": {}
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_GOOGLE_G1_CRED_ID",
+          "name": "Google G1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "name": "G1 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\\n  \"summary\": \"Ocupado\",\\n  \"eventType\": \"outOfOffice\",\\n  \"transparency\": \"opaque\",\\n  \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"outOfOfficeProperties\": {\\n    \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\",\\n    \"declineMessage\": \"Ocupado (sincronizado).\"\\n  },\\n  \"extendedProperties\": {\\n    \"private\": {\\n      \"busySyncSource\": \"{{ $json.sourceKey }}\",\\n      \"busySyncSourceId\": \"{{ $json.sourceId }}\"\\n    }\\n  }\\n}",
+        "options": {}
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_GOOGLE_G1_CRED_ID",
+          "name": "Google G1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000a",
+      "name": "O1 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        620
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=singleValueExtendedProperties/any(ep: ep/id eq 'String {REPLACE_EXT_PROP_GUID} Name busySyncSourceId' and ep/value eq '{{ $json.sourceId }}')"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "outlook.timezone=\"SA Pacific Standard Time\""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_OUTLOOK_O1_CRED_ID",
+          "name": "Outlook O1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000b",
+      "name": "O1 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        620
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// O1 Prepare (destino = Microsoft Graph / Outlook).\n// Mezcla el payload normalizado (de 'IF dest O1 (skip if source is O1)') con el\n// resultado del lookup 'O1 Find Mirror' ($json = respuesta del filtro Graph) y\n// NORMALIZA zona/dateTime al formato que exige Graph: nombre de zona WINDOWS +\n// dateTime de hora local SIN offset/Z (el offset lo aporta timeZone).\n\n// --- Mapa IANA -> Windows (amplialo segun tus buzones) ---\nconst IANA_TO_WIN = {\n  'America/Bogota': 'SA Pacific Standard Time',\n  'America/Lima': 'SA Pacific Standard Time',\n  'America/New_York': 'Eastern Standard Time',\n  'America/Chicago': 'Central Standard Time',\n  'America/Denver': 'Mountain Standard Time',\n  'America/Los_Angeles': 'Pacific Standard Time',\n  'Etc/UTC': 'UTC',\n  'UTC': 'UTC'\n};\n// nombres Windows ya validos que pueden venir si el origen es Outlook:\nconst WIN_SET = new Set(Object.values(IANA_TO_WIN));\nconst DEFAULT_WIN_TZ = 'SA Pacific Standard Time';\n\nfunction toWindowsTz(tz) {\n  if (!tz) return DEFAULT_WIN_TZ;\n  if (IANA_TO_WIN[tz]) return IANA_TO_WIN[tz];   // venia IANA -> traducir\n  if (WIN_SET.has(tz)) return tz;                 // ya es Windows valido\n  if (tz.indexOf('/') === -1) return tz;          // parece nombre Windows desconocido -> pasar tal cual\n  return DEFAULT_WIN_TZ;                           // IANA desconocida -> fallback\n}\n\n// Graph exige hora local SIN offset ni Z. Quita ambos.\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  s = s.replace(/\\.[0-9]+/, '');\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest O1 (skip if source is O1)').item.json;\nconst values = ($json.value) || [];\nconst existing = values.length > 0 ? values[0] : null;\n\nconst winTz = toWindowsTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: winTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000c",
+      "name": "O1 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1320,
+        620
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000d",
+      "name": "O1 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        500
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://graph.microsoft.com/v1.0/me/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_OUTLOOK_O1_CRED_ID",
+          "name": "Outlook O1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000e",
+      "name": "O1 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        660
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://graph.microsoft.com/v1.0/me/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\\n  \"showAs\": \"busy\",\\n  \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }\\n}",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_OUTLOOK_O1_CRED_ID",
+          "name": "Outlook O1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000000000f",
+      "name": "O1 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/v1.0/me/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\\n  \"subject\": \"Ocupado\",\\n  \"showAs\": \"busy\",\\n  \"isReminderOn\": false,\\n  \"sensitivity\": \"normal\",\\n  \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" },\\n  \"categories\": [\"BusySync\"],\\n  \"singleValueExtendedProperties\": [\\n    {\\n      \"id\": \"String {REPLACE_EXT_PROP_GUID} Name busySyncSourceId\",\\n      \"value\": \"{{ $json.sourceId }}\"\\n    }\\n  ]\\n}",
+        "options": {}
+      },
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_OUTLOOK_O1_CRED_ID",
+          "name": "Outlook O1"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "name": "G1 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1880,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "name": "O1 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1880,
+        660
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "name": "G1 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        460
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000013",
+      "name": "O1 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        980
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "IF dest G1 (skip if source is G1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF dest O1 (skip if source is O1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF dest G1 (skip if source is G1)": {
+      "main": [
+        [
+          {
+            "node": "G1 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF dest O1 (skip if source is O1)": {
+      "main": [
+        [
+          {
+            "node": "O1 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "G1 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 Prepare": {
+      "main": [
+        [
+          {
+            "node": "G1 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 Switch action": {
+      "main": [
+        [
+          {
+            "node": "G1 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "O1 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 Prepare": {
+      "main": [
+        [
+          {
+            "node": "O1 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 Switch action": {
+      "main": [
+        [
+          {
+            "node": "O1 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "O1 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "O1 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "O1 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "O1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "O1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O1 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "O1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

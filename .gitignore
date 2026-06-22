@@ -1,0 +1,11 @@
+# Secretos / credenciales — nunca versionar
+.env
+.env.*
+*.pem
+*.key
+aws-credentials
+
+# Ruido
+node_modules/
+*.log
+.DS_Store

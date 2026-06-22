@@ -1,0 +1,2348 @@
+{
+  "name": "busy-sync mesh (4 Google + Outlook via Power Automate)",
+  "nodes": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Google Calendar Trigger - Created",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -200
+      ],
+      "parameters": {
+        "triggerOn": "eventCreated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Google Calendar Trigger - Updated",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -20
+      ],
+      "parameters": {
+        "triggerOn": "eventUpdated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Google Calendar Trigger - Cancelled",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        160
+      ],
+      "parameters": {
+        "triggerOn": "eventCancelled",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "normalize-google",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -120,
+        -20
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// normalize-google: convierte un evento de Google Calendar al item normalizado\n// {op, sourceKey, sourceId, start, end, timeZone}. Anti-bucle reforzado + delete.\nconst SOURCE_KEY = 'google:g1';\nconst DEFAULT_TZ = 'America/Bogota';\nconst MIRROR_SUMMARY = 'Ocupado';\nconst out = [];\n\nfor (const item of items) {\n  const ev = item.json || {};\n\n  const priv = (ev.extendedProperties && ev.extendedProperties.private) || {};\n  const looksLikeMirror = (ev.eventType === 'outOfOffice') && (ev.summary === MIRROR_SUMMARY);\n  if (priv.busySyncSource || looksLikeMirror) {\n    continue;\n  }\n\n  if (ev.status === 'cancelled') {\n    out.push({ json: {\n      op: 'delete',\n      sourceKey: SOURCE_KEY,\n      sourceId: String(ev.id),\n      start: null,\n      end: null,\n      timeZone: DEFAULT_TZ\n    }});\n    continue;\n  }\n\n  const startDT = ev.start && ev.start.dateTime;\n  const endDT = ev.end && ev.end.dateTime;\n  if (!startDT || !endDT) {\n    continue;\n  }\n\n  const tz = (ev.start && ev.start.timeZone) || (ev.end && ev.end.timeZone) || DEFAULT_TZ;\n\n  out.push({ json: {\n    op: 'upsert',\n    sourceKey: SOURCE_KEY,\n    sourceId: String(ev.id),\n    start: startDT,\n    end: endDT,\n    timeZone: tz\n  }});\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "name": "Fanout entry",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        760,
+        220
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "IF dest G1 (skip if source is G1)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-g1-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "google:g1",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "IF dest O1 (skip if source is O1)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        420
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-o1-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "outlook:o1",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "G1 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -80
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSourceId={{ $json.sourceId }}"
+            },
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSource={{ $json.sourceKey }}"
+            },
+            {
+              "name": "showDeleted",
+              "value": "false"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "G1 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        -80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// G1 Prepare (destino = Google Calendar).\n// Mezcla el payload normalizado (de 'IF dest G1 (skip if source is G1)') con el\n// resultado del lookup 'G1 Find Mirror' y NORMALIZA zona/dateTime al formato Google:\n// timeZone IANA + dateTime de hora local sin offset.\n\nconst WIN_TO_IANA = {\n  'SA Pacific Standard Time': 'America/Bogota',\n  'Eastern Standard Time': 'America/New_York',\n  'Central Standard Time': 'America/Chicago',\n  'Mountain Standard Time': 'America/Denver',\n  'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'Etc/UTC'\n};\nconst IANA_SET = new Set(Object.values(WIN_TO_IANA));\nconst DEFAULT_TZ = 'America/Bogota';\n\nfunction toIanaTz(tz) {\n  if (!tz) return DEFAULT_TZ;\n  if (WIN_TO_IANA[tz]) return WIN_TO_IANA[tz];\n  if (IANA_SET.has(tz) || tz.indexOf('/') !== -1) return tz;\n  return DEFAULT_TZ;\n}\n\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  s = s.replace(/\\.[0-9]+/, '');\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest G1 (skip if source is G1)').item.json;\nconst items2 = ($json.items) || [];\nconst existing = items2.length > 0 ? items2[0] : null;\n\nconst ianaTz = toIanaTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: ianaTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "G1 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1840,
+        -80
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "G1 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        -200
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "G1 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        -40
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "name": "G1 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"summary\": \"Ocupado\", \"eventType\": \"outOfOffice\", \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" }, \"extendedProperties\": { \"private\": { \"busySyncSource\": \"{{ $json.sourceKey }}\", \"busySyncSourceId\": \"{{ $json.sourceId }}\" } } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "name": "G1 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        -40
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "name": "G1 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7973c189-6d1e-4d76-b1d1-ec0fb3f5b2bc",
+      "name": "normalize-google-g2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -120,
+        1260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// normalize-google: convierte un evento de Google Calendar al item normalizado\n// {op, sourceKey, sourceId, start, end, timeZone}. Anti-bucle reforzado + delete.\nconst SOURCE_KEY = 'google:g2';\nconst DEFAULT_TZ = 'America/Bogota';\nconst MIRROR_SUMMARY = 'Ocupado';\nconst out = [];\n\nfor (const item of items) {\n  const ev = item.json || {};\n\n  const priv = (ev.extendedProperties && ev.extendedProperties.private) || {};\n  const looksLikeMirror = (ev.eventType === 'outOfOffice') && (ev.summary === MIRROR_SUMMARY);\n  if (priv.busySyncSource || looksLikeMirror) {\n    continue;\n  }\n\n  if (ev.status === 'cancelled') {\n    out.push({ json: {\n      op: 'delete',\n      sourceKey: SOURCE_KEY,\n      sourceId: String(ev.id),\n      start: null,\n      end: null,\n      timeZone: DEFAULT_TZ\n    }});\n    continue;\n  }\n\n  const startDT = ev.start && ev.start.dateTime;\n  const endDT = ev.end && ev.end.dateTime;\n  if (!startDT || !endDT) {\n    continue;\n  }\n\n  const tz = (ev.start && ev.start.timeZone) || (ev.end && ev.end.timeZone) || DEFAULT_TZ;\n\n  out.push({ json: {\n    op: 'upsert',\n    sourceKey: SOURCE_KEY,\n    sourceId: String(ev.id),\n    start: startDT,\n    end: endDT,\n    timeZone: tz\n  }});\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "aaa12293-51e2-4cfe-a602-15220621923f",
+      "name": "Google g2 - Created",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1080
+      ],
+      "parameters": {
+        "triggerOn": "eventCreated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "501ca5f1-db83-4044-97f0-06c169a8ed03",
+      "name": "Google g2 - Updated",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1260
+      ],
+      "parameters": {
+        "triggerOn": "eventUpdated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "db2bf0b0-23ef-44e0-85cf-5b4fd07465e4",
+      "name": "Google g2 - Cancelled",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1440
+      ],
+      "parameters": {
+        "triggerOn": "eventCancelled",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4d9b0712-4ed7-4088-a9d3-10c44477b9db",
+      "name": "IF dest G2 (skip if source is G2)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        1000
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-g2-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "google:g2",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0c4f3262-62bd-49b7-beb3-ef741c38e7c6",
+      "name": "G2 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        920
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSourceId={{ $json.sourceId }}"
+            },
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSource={{ $json.sourceKey }}"
+            },
+            {
+              "name": "showDeleted",
+              "value": "false"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5a854c64-94eb-4e01-a8dd-3d30e5ea0afb",
+      "name": "G2 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        920
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// G1 Prepare (destino = Google Calendar).\n// Mezcla el payload normalizado (de 'IF dest G2 (skip if source is G2)') con el\n// resultado del lookup 'G1 Find Mirror' y NORMALIZA zona/dateTime al formato Google:\n// timeZone IANA + dateTime de hora local sin offset.\n\nconst WIN_TO_IANA = {\n  'SA Pacific Standard Time': 'America/Bogota',\n  'Eastern Standard Time': 'America/New_York',\n  'Central Standard Time': 'America/Chicago',\n  'Mountain Standard Time': 'America/Denver',\n  'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'Etc/UTC'\n};\nconst IANA_SET = new Set(Object.values(WIN_TO_IANA));\nconst DEFAULT_TZ = 'America/Bogota';\n\nfunction toIanaTz(tz) {\n  if (!tz) return DEFAULT_TZ;\n  if (WIN_TO_IANA[tz]) return WIN_TO_IANA[tz];\n  if (IANA_SET.has(tz) || tz.indexOf('/') !== -1) return tz;\n  return DEFAULT_TZ;\n}\n\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  s = s.replace(/\\.[0-9]+/, '');\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest G2 (skip if source is G2)').item.json;\nconst items2 = ($json.items) || [];\nconst existing = items2.length > 0 ? items2[0] : null;\n\nconst ianaTz = toIanaTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: ianaTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "77d240a2-6f73-4886-ab17-1793eb731db4",
+      "name": "G2 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1840,
+        920
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "61594b90-8df6-4c8b-bd1a-77bd2aff2d9f",
+      "name": "G2 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        800
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {}
+      }
+    },
+    {
+      "id": "5a527548-fb19-4e90-8341-f336393be858",
+      "name": "G2 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        960
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "d72ed1ac-a3fd-4956-8b0a-d9360f9e3c82",
+      "name": "G2 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        1120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"summary\": \"Ocupado\", \"eventType\": \"outOfOffice\", \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" }, \"extendedProperties\": { \"private\": { \"busySyncSource\": \"{{ $json.sourceKey }}\", \"busySyncSourceId\": \"{{ $json.sourceId }}\" } } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "64f5580d-31c6-4dbe-8801-57306d1a2d0b",
+      "name": "G2 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        960
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "6c1461db-6c0e-4449-a429-ca1f56d6b92a",
+      "name": "G2 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        1260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e7c9f6da-00d6-48d8-95cf-a3f45f513c17",
+      "name": "normalize-google-g3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -120,
+        1780
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// normalize-google: convierte un evento de Google Calendar al item normalizado\n// {op, sourceKey, sourceId, start, end, timeZone}. Anti-bucle reforzado + delete.\nconst SOURCE_KEY = 'google:g3';\nconst DEFAULT_TZ = 'America/Bogota';\nconst MIRROR_SUMMARY = 'Ocupado';\nconst out = [];\n\nfor (const item of items) {\n  const ev = item.json || {};\n\n  const priv = (ev.extendedProperties && ev.extendedProperties.private) || {};\n  const looksLikeMirror = (ev.eventType === 'outOfOffice') && (ev.summary === MIRROR_SUMMARY);\n  if (priv.busySyncSource || looksLikeMirror) {\n    continue;\n  }\n\n  if (ev.status === 'cancelled') {\n    out.push({ json: {\n      op: 'delete',\n      sourceKey: SOURCE_KEY,\n      sourceId: String(ev.id),\n      start: null,\n      end: null,\n      timeZone: DEFAULT_TZ\n    }});\n    continue;\n  }\n\n  const startDT = ev.start && ev.start.dateTime;\n  const endDT = ev.end && ev.end.dateTime;\n  if (!startDT || !endDT) {\n    continue;\n  }\n\n  const tz = (ev.start && ev.start.timeZone) || (ev.end && ev.end.timeZone) || DEFAULT_TZ;\n\n  out.push({ json: {\n    op: 'upsert',\n    sourceKey: SOURCE_KEY,\n    sourceId: String(ev.id),\n    start: startDT,\n    end: endDT,\n    timeZone: tz\n  }});\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "ef3ccce9-ae29-43e3-94b8-273e1c6f01fb",
+      "name": "Google g3 - Created",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1600
+      ],
+      "parameters": {
+        "triggerOn": "eventCreated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5617d94a-845c-4e5f-a53c-bb446448a507",
+      "name": "Google g3 - Updated",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1780
+      ],
+      "parameters": {
+        "triggerOn": "eventUpdated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5386561d-88ba-4c73-b11b-8962e5d5b8be",
+      "name": "Google g3 - Cancelled",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        1960
+      ],
+      "parameters": {
+        "triggerOn": "eventCancelled",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "92bc7ee6-bcdc-4c03-b086-96251835f2be",
+      "name": "IF dest G3 (skip if source is G3)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        2000
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-g3-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "google:g3",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ca02981d-ba4c-4556-b279-41b1b8891427",
+      "name": "G3 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        1920
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSourceId={{ $json.sourceId }}"
+            },
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSource={{ $json.sourceKey }}"
+            },
+            {
+              "name": "showDeleted",
+              "value": "false"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d41716d0-db1e-462c-9fe0-c3f9d231b1d5",
+      "name": "G3 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        1920
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// G1 Prepare (destino = Google Calendar).\n// Mezcla el payload normalizado (de 'IF dest G3 (skip if source is G3)') con el\n// resultado del lookup 'G1 Find Mirror' y NORMALIZA zona/dateTime al formato Google:\n// timeZone IANA + dateTime de hora local sin offset.\n\nconst WIN_TO_IANA = {\n  'SA Pacific Standard Time': 'America/Bogota',\n  'Eastern Standard Time': 'America/New_York',\n  'Central Standard Time': 'America/Chicago',\n  'Mountain Standard Time': 'America/Denver',\n  'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'Etc/UTC'\n};\nconst IANA_SET = new Set(Object.values(WIN_TO_IANA));\nconst DEFAULT_TZ = 'America/Bogota';\n\nfunction toIanaTz(tz) {\n  if (!tz) return DEFAULT_TZ;\n  if (WIN_TO_IANA[tz]) return WIN_TO_IANA[tz];\n  if (IANA_SET.has(tz) || tz.indexOf('/') !== -1) return tz;\n  return DEFAULT_TZ;\n}\n\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  s = s.replace(/\\.[0-9]+/, '');\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest G3 (skip if source is G3)').item.json;\nconst items2 = ($json.items) || [];\nconst existing = items2.length > 0 ? items2[0] : null;\n\nconst ianaTz = toIanaTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: ianaTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "adccb0fc-ef60-4fbe-ad3f-df920fd63e20",
+      "name": "G3 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1840,
+        1920
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "d0e089f4-af43-4092-b4cc-40d3b040beb5",
+      "name": "G3 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        1800
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {}
+      }
+    },
+    {
+      "id": "2c54d368-4399-49d0-bd0f-2d152caafe81",
+      "name": "G3 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        1960
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "3df3d961-6f00-45fe-aec3-489c6abfa953",
+      "name": "G3 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        2120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"summary\": \"Ocupado\", \"eventType\": \"outOfOffice\", \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" }, \"extendedProperties\": { \"private\": { \"busySyncSource\": \"{{ $json.sourceKey }}\", \"busySyncSourceId\": \"{{ $json.sourceId }}\" } } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "fb66a91d-737d-464a-9f05-107515a8f193",
+      "name": "G3 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        1960
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "63641a4d-397a-4fe4-86e8-ecf62738d0ce",
+      "name": "G3 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        2260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "40682a1e-f760-40e1-a203-dabbbbfa631a",
+      "name": "normalize-google-g4",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -120,
+        2300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// normalize-google: convierte un evento de Google Calendar al item normalizado\n// {op, sourceKey, sourceId, start, end, timeZone}. Anti-bucle reforzado + delete.\nconst SOURCE_KEY = 'google:g4';\nconst DEFAULT_TZ = 'America/Bogota';\nconst MIRROR_SUMMARY = 'Ocupado';\nconst out = [];\n\nfor (const item of items) {\n  const ev = item.json || {};\n\n  const priv = (ev.extendedProperties && ev.extendedProperties.private) || {};\n  const looksLikeMirror = (ev.eventType === 'outOfOffice') && (ev.summary === MIRROR_SUMMARY);\n  if (priv.busySyncSource || looksLikeMirror) {\n    continue;\n  }\n\n  if (ev.status === 'cancelled') {\n    out.push({ json: {\n      op: 'delete',\n      sourceKey: SOURCE_KEY,\n      sourceId: String(ev.id),\n      start: null,\n      end: null,\n      timeZone: DEFAULT_TZ\n    }});\n    continue;\n  }\n\n  const startDT = ev.start && ev.start.dateTime;\n  const endDT = ev.end && ev.end.dateTime;\n  if (!startDT || !endDT) {\n    continue;\n  }\n\n  const tz = (ev.start && ev.start.timeZone) || (ev.end && ev.end.timeZone) || DEFAULT_TZ;\n\n  out.push({ json: {\n    op: 'upsert',\n    sourceKey: SOURCE_KEY,\n    sourceId: String(ev.id),\n    start: startDT,\n    end: endDT,\n    timeZone: tz\n  }});\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "9654d8f9-a403-4f4c-8fb6-6d10009b181f",
+      "name": "Google g4 - Created",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        2120
+      ],
+      "parameters": {
+        "triggerOn": "eventCreated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a112d9e5-c9db-4aad-9444-a3d0d754cf00",
+      "name": "Google g4 - Updated",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        2300
+      ],
+      "parameters": {
+        "triggerOn": "eventUpdated",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d5c09fc4-995d-4452-9c86-e03aa7de5a99",
+      "name": "Google g4 - Cancelled",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        2480
+      ],
+      "parameters": {
+        "triggerOn": "eventCancelled",
+        "calendarId": {
+          "__rl": true,
+          "value": "primary",
+          "mode": "list",
+          "cachedResultName": "primary"
+        },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fb87df12-7339-4d87-b08c-6b9f5ee8da93",
+      "name": "IF dest G4 (skip if source is G4)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        3000
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-g4-notsame",
+              "leftValue": "={{ $json.sourceKey }}",
+              "rightValue": "google:g4",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a51077a7-43bd-4138-9bb5-005d8b691ebf",
+      "name": "G4 Find Mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        2920
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSourceId={{ $json.sourceId }}"
+            },
+            {
+              "name": "privateExtendedProperty",
+              "value": "=busySyncSource={{ $json.sourceKey }}"
+            },
+            {
+              "name": "showDeleted",
+              "value": "false"
+            },
+            {
+              "name": "singleEvents",
+              "value": "true"
+            },
+            {
+              "name": "maxResults",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7c38cc96-58e4-4e48-a7e1-e0588b8360f0",
+      "name": "G4 Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        2920
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// G1 Prepare (destino = Google Calendar).\n// Mezcla el payload normalizado (de 'IF dest G4 (skip if source is G4)') con el\n// resultado del lookup 'G1 Find Mirror' y NORMALIZA zona/dateTime al formato Google:\n// timeZone IANA + dateTime de hora local sin offset.\n\nconst WIN_TO_IANA = {\n  'SA Pacific Standard Time': 'America/Bogota',\n  'Eastern Standard Time': 'America/New_York',\n  'Central Standard Time': 'America/Chicago',\n  'Mountain Standard Time': 'America/Denver',\n  'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'Etc/UTC'\n};\nconst IANA_SET = new Set(Object.values(WIN_TO_IANA));\nconst DEFAULT_TZ = 'America/Bogota';\n\nfunction toIanaTz(tz) {\n  if (!tz) return DEFAULT_TZ;\n  if (WIN_TO_IANA[tz]) return WIN_TO_IANA[tz];\n  if (IANA_SET.has(tz) || tz.indexOf('/') !== -1) return tz;\n  return DEFAULT_TZ;\n}\n\nfunction stripOffset(dt) {\n  if (!dt) return dt;\n  let s = String(dt);\n  s = s.replace(/\\.[0-9]+/, '');\n  s = s.replace(/(Z|[+-][0-9]{2}:?[0-9]{2})$/, '');\n  return s;\n}\n\nconst src = $('IF dest G4 (skip if source is G4)').item.json;\nconst items2 = ($json.items) || [];\nconst existing = items2.length > 0 ? items2[0] : null;\n\nconst ianaTz = toIanaTz(src.timeZone);\nreturn {\n  json: {\n    op: src.op,\n    sourceKey: src.sourceKey,\n    sourceId: src.sourceId,\n    start: stripOffset(src.start),\n    end: stripOffset(src.end),\n    timeZone: ianaTz,\n    mirrorExists: !!existing,\n    mirrorId: existing ? existing.id : null\n  }\n};"
+      }
+    },
+    {
+      "id": "c0358361-f56b-4a46-bf10-fe0c83557548",
+      "name": "G4 Switch action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1840,
+        2920
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "patch"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.op }}",
+                    "rightValue": "upsert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "leftValue": "={{ $json.mirrorExists }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "08e8a07a-c515-44f9-8f4c-5139d89f19c5",
+      "name": "G4 DELETE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        2800
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "options": {}
+      }
+    },
+    {
+      "id": "de31ea3f-0acb-4f0e-84f2-f88c6624ee26",
+      "name": "G4 PATCH mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        2960
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{ $json.mirrorId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "e95d6521-692a-4d02-9ff2-f1cbad519510",
+      "name": "G4 CREATE mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        3120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"summary\": \"Ocupado\", \"eventType\": \"outOfOffice\", \"transparency\": \"opaque\", \"start\": { \"dateTime\": \"{{ $json.start }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"end\": { \"dateTime\": \"{{ $json.end }}\", \"timeZone\": \"{{ $json.timeZone }}\" }, \"outOfOfficeProperties\": { \"autoDeclineMode\": \"declineOnlyNewConflictingInvitations\", \"declineMessage\": \"Ocupado (sincronizado).\" }, \"extendedProperties\": { \"private\": { \"busySyncSource\": \"{{ $json.sourceKey }}\", \"busySyncSourceId\": \"{{ $json.sourceId }}\" } } }",
+        "options": {}
+      }
+    },
+    {
+      "id": "cf86858d-2a7c-4d37-95f4-9631d09719f2",
+      "name": "G4 NoOp end",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        2960
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "82a2cf55-d59a-48cc-8b37-184a321dc39a",
+      "name": "G4 No-match (delete sin espejo / caso no cubierto)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        3260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "49f19dad-a314-4eaf-a958-3b97c05b1a50",
+      "name": "Webhook: Outlook in",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        760
+      ],
+      "webhookId": "59fe4a27-e85d-4f3b-8108-3f3cd9542aff",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "outlook-in",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "fadabffb-13ab-4736-896c-4a17f525d691",
+      "name": "normalize-outlook-in",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -120,
+        760
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Recibe del Webhook el evento que Power Automate empuja desde Outlook.\n// Power Automate envia JSON: { op:'upsert'|'delete', sourceId, start, end, timeZone, isMirror? }\nconst out = [];\nfor (const item of items) {\n  const b = (item.json && item.json.body) ? item.json.body : item.json;\n  if (!b || !b.sourceId) { continue; }\n  if (b.isMirror === true) { continue; } // anti-bucle (PA ya filtra 'Ocupado', doble guard)\n  const op = (b.op === 'delete') ? 'delete' : 'upsert';\n  out.push({ json: {\n    op,\n    sourceKey: 'outlook:o1',\n    sourceId: String(b.sourceId),\n    start: b.start || null,\n    end: b.end || null,\n    timeZone: b.timeZone || 'America/Bogota'\n  }});\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "403bae68-8264-4136-b21e-c76ba9f58c90",
+      "name": "PA: Outlook upsert/delete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "REPLACE_PA_OUTLOOK_FLOW_URL",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"op\": \"{{ $json.op }}\",\n  \"sourceId\": \"{{ $json.sourceId }}\",\n  \"start\": \"{{ $json.start }}\",\n  \"end\": \"{{ $json.end }}\",\n  \"timeZone\": \"{{ $json.timeZone }}\"\n}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Google Calendar Trigger - Created": {
+      "main": [
+        [
+          {
+            "node": "normalize-google",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar Trigger - Updated": {
+      "main": [
+        [
+          {
+            "node": "normalize-google",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar Trigger - Cancelled": {
+      "main": [
+        [
+          {
+            "node": "normalize-google",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-google": {
+      "main": [
+        [
+          {
+            "node": "Fanout entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fanout entry": {
+      "main": [
+        [
+          {
+            "node": "IF dest G1 (skip if source is G1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF dest O1 (skip if source is O1)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF dest G2 (skip if source is G2)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF dest G3 (skip if source is G3)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF dest G4 (skip if source is G4)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF dest G1 (skip if source is G1)": {
+      "main": [
+        [
+          {
+            "node": "G1 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF dest O1 (skip if source is O1)": {
+      "main": [
+        [
+          {
+            "node": "PA: Outlook upsert/delete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "G1 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 Prepare": {
+      "main": [
+        [
+          {
+            "node": "G1 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 Switch action": {
+      "main": [
+        [
+          {
+            "node": "G1 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G1 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G1 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "G1 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g2 - Created": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g2 - Updated": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g2 - Cancelled": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-google-g2": {
+      "main": [
+        [
+          {
+            "node": "Fanout entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF dest G2 (skip if source is G2)": {
+      "main": [
+        [
+          {
+            "node": "G2 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "G2 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "G2 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G2 Prepare": {
+      "main": [
+        [
+          {
+            "node": "G2 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G2 Switch action": {
+      "main": [
+        [
+          {
+            "node": "G2 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G2 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G2 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G2 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G2 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "G2 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G2 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "G2 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G2 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "G2 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g3 - Created": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g3 - Updated": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g3 - Cancelled": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-google-g3": {
+      "main": [
+        [
+          {
+            "node": "Fanout entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF dest G3 (skip if source is G3)": {
+      "main": [
+        [
+          {
+            "node": "G3 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "G3 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "G3 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G3 Prepare": {
+      "main": [
+        [
+          {
+            "node": "G3 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G3 Switch action": {
+      "main": [
+        [
+          {
+            "node": "G3 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G3 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G3 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G3 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G3 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "G3 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G3 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "G3 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G3 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "G3 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g4 - Created": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g4 - Updated": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google g4 - Cancelled": {
+      "main": [
+        [
+          {
+            "node": "normalize-google-g4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-google-g4": {
+      "main": [
+        [
+          {
+            "node": "Fanout entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF dest G4 (skip if source is G4)": {
+      "main": [
+        [
+          {
+            "node": "G4 Find Mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "G4 Find Mirror": {
+      "main": [
+        [
+          {
+            "node": "G4 Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G4 Prepare": {
+      "main": [
+        [
+          {
+            "node": "G4 Switch action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G4 Switch action": {
+      "main": [
+        [
+          {
+            "node": "G4 DELETE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G4 PATCH mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G4 CREATE mirror",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "G4 No-match (delete sin espejo / caso no cubierto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G4 DELETE mirror": {
+      "main": [
+        [
+          {
+            "node": "G4 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G4 PATCH mirror": {
+      "main": [
+        [
+          {
+            "node": "G4 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "G4 CREATE mirror": {
+      "main": [
+        [
+          {
+            "node": "G4 NoOp end",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: Outlook in": {
+      "main": [
+        [
+          {
+            "node": "normalize-outlook-in",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-outlook-in": {
+      "main": [
+        [
+          {
+            "node": "Fanout entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

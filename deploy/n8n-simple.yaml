@@ -1,0 +1,281 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  n8n single-user (simple) sobre EC2 + Docker + SQLite. Basado en el patron de
+  ai-sandbox (mvp-aws-ia) pero reducido a un solo servicio. Acceso por SSM (sin SSH).
+  UserData instala Docker, corre n8n en :80, crea el owner unico e importa los
+  workflows de busy-sync desde S3.
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t4g.small
+    AllowedValues: [t4g.micro, t4g.small, t4g.medium]
+    Description: EC2 ARM64 (Graviton). t4g.small = 2 GB RAM.
+
+  AmiId:
+    Type: String
+    Default: ami-0cad9ed63f564bace
+    Description: Amazon Linux 2023 ARM64 (us-east-1). Resuelto al momento de crear el stack.
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-08eb24700423d63ae
+    Description: VPC por defecto de la cuenta.
+
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Default: subnet-048064ea34f5d0872
+    Description: Subnet publica (us-east-1a) de la VPC por defecto.
+
+  WorkflowsBucket:
+    Type: String
+    Description: Bucket S3 con los workflows de busy-sync bajo workflows/.
+
+  N8nEncryptionKey:
+    Type: String
+    NoEcho: true
+    Description: Clave de cifrado de credenciales de n8n (persistencia entre reinicios).
+
+  OwnerEmail:
+    Type: String
+    Description: Email del owner unico de n8n.
+
+  OwnerPassword:
+    Type: String
+    NoEcho: true
+    Description: Password del owner unico de n8n (min 8, con mayuscula y numero).
+
+  StartSchedule:
+    Type: String
+    Default: cron(0 8 ? * MON-FRI *)
+    Description: >
+      Cron de ARRANQUE (sintaxis EventBridge Scheduler). Default: 8:00 lun-vie.
+      La hora se interpreta en ScheduleTimezone.
+
+  StopSchedule:
+    Type: String
+    Default: cron(0 17 ? * MON-FRI *)
+    Description: 'Cron de APAGADO. Default: 17:00 lun-vie.'
+
+  ScheduleTimezone:
+    Type: String
+    Default: America/Bogota
+    Description: Zona horaria de los horarios de arranque/apagado.
+
+Resources:
+
+  N8nSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: n8n single-user - solo HTTP 80 entrante (n8n exige login de owner)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: n8n UI / webhooks
+      Tags:
+        - Key: Name
+          Value: n8n-busysync-sg
+
+  N8nRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: read-workflows-bucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource:
+                  - !Sub arn:aws:s3:::${WorkflowsBucket}
+                  - !Sub arn:aws:s3:::${WorkflowsBucket}/*
+      Tags:
+        - Key: Name
+          Value: n8n-busysync-role
+
+  N8nInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref N8nRole
+
+  N8nInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref AmiId
+      IamInstanceProfile: !Ref N8nInstanceProfile
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet:
+            - !Ref N8nSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: n8n-busysync
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -x
+          exec > /var/log/n8n-bootstrap.log 2>&1
+          echo "=== n8n bootstrap start: $(date) ==="
+
+          # 1. Docker
+          dnf install -y docker
+          systemctl enable --now docker
+
+          # 2. Config (inyectada por CloudFormation)
+          ENC_KEY="${N8nEncryptionKey}"
+          OWNER_EMAIL="${OwnerEmail}"
+          OWNER_PW="${OwnerPassword}"
+          BUCKET="${WorkflowsBucket}"
+          REGION="${AWS::Region}"
+
+          # IP publica via IMDSv2
+          TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+          PUBIP=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+          echo "Public IP: $PUBIP"
+
+          mkdir -p /opt/n8n /opt/busy-sync
+          chown -R 1000:1000 /opt/n8n
+
+          # 3. n8n (SQLite, un solo usuario), :80 -> 5678
+          docker run -d --name n8n --restart unless-stopped \
+            -p 80:5678 \
+            -e N8N_HOST="$PUBIP" \
+            -e N8N_PROTOCOL=http \
+            -e N8N_PORT=5678 \
+            -e N8N_SECURE_COOKIE=false \
+            -e N8N_ENCRYPTION_KEY="$ENC_KEY" \
+            -e GENERIC_TIMEZONE=America/Bogota \
+            -e TZ=America/Bogota \
+            -e WEBHOOK_URL="http://$PUBIP/" \
+            -e N8N_DIAGNOSTICS_ENABLED=false \
+            -e N8N_RUNNERS_ENABLED=true \
+            -e N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=false \
+            -v /opt/n8n:/home/node/.n8n \
+            -v /opt/busy-sync:/import:ro \
+            docker.n8n.io/n8nio/n8n:latest
+
+          # 4. Esperar a que n8n responda
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:80/healthz || true)
+            echo "healthz intento $i -> $code"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 5
+          done
+
+          # 5. Crear owner unico (varios paths segun version de n8n)
+          OWNER_BODY="{\"email\":\"$OWNER_EMAIL\",\"firstName\":\"Busy\",\"lastName\":\"Sync\",\"password\":\"$OWNER_PW\"}"
+          echo "--- owner setup ---"
+          curl -s -X POST "http://localhost:80/rest/owner/setup" -H 'content-type: application/json' -d "$OWNER_BODY" -w '\n[/rest/owner/setup -> %{http_code}]\n' || true
+
+          # 6. Descargar workflows de S3
+          echo "--- descarga workflows ---"
+          aws s3 cp "s3://$BUCKET/workflows/" /opt/busy-sync/ --recursive --region "$REGION"
+          ls -la /opt/busy-sync
+
+          # 7. Importar workflows via CLI de n8n
+          echo "--- import:workflow ---"
+          docker exec n8n n8n import:workflow --separate --input=/import || true
+          echo "--- list:workflow ---"
+          docker exec n8n n8n list:workflow || true
+
+          echo "=== n8n bootstrap done: $(date) ==="
+
+  # ---- Elastic IP: direccion estable entre apagados/encendidos ----
+  N8nEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: n8n-busysync-eip
+
+  N8nEIPAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt N8nEIP.AllocationId
+      InstanceId: !Ref N8nInstance
+
+  # ---- Apagado/encendido por agenda (ahorro de costo) ----
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: start-stop-n8n
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ec2:StartInstances, ec2:StopInstances]
+                Resource: !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${N8nInstance}
+
+  StartN8nSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: n8n-busysync-start
+      Description: Enciende la EC2 de n8n
+      ScheduleExpression: !Ref StartSchedule
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:startInstances
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"InstanceIds":["${N8nInstance}"]}'
+
+  StopN8nSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: n8n-busysync-stop
+      Description: Apaga la EC2 de n8n
+      ScheduleExpression: !Ref StopSchedule
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"InstanceIds":["${N8nInstance}"]}'
+
+Outputs:
+  InstanceId:
+    Value: !Ref N8nInstance
+  ElasticIP:
+    Description: Direccion IP estable de n8n
+    Value: !Ref N8nEIP
+  N8nURL:
+    Description: Abre esto en el navegador (login con el owner)
+    Value: !Sub http://${N8nEIP}
+  SecurityGroupId:
+    Value: !Ref N8nSecurityGroup
+  Schedule:
+    Description: Horario de disponibilidad
+    Value: !Sub '${StartSchedule} .. ${StopSchedule} (${ScheduleTimezone})'

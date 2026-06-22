@@ -1,0 +1,181 @@
+{
+  "name": "ingest-outlook",
+  "nodes": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Schedule Trigger (1 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        360
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Compute delta window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Calcula una ventana de calendarView/delta. v1 simple/stateless: ventana fija\n// alrededor de ahora (no persiste deltaToken). Para incremental real, guardar el\n// @odata.deltaLink en un store y usarlo como punto de partida.\nconst now = new Date();\nconst start = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000); // ayer\nconst end = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);  // +60 dias\nconst fmt = (d) => d.toISOString().replace(/\\.[0-9]{3}Z$/, 'Z');\nreturn [{ json: { startDateTime: fmt(start), endDateTime: fmt(end) } }];"
+      }
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "Graph calendarView delta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        360
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/v1.0/me/calendarView/delta",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "startDateTime",
+              "value": "={{ $json.startDateTime }}"
+            },
+            {
+              "name": "endDateTime",
+              "value": "={{ $json.endDateTime }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "odata.maxpagesize=50, outlook.timezone=\"SA Pacific Standard Time\""
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body['@odata.nextLink'] }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_OUTLOOK_O1_CRED_ID",
+          "name": "Outlook O1"
+        }
+      }
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "normalize-outlook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        360
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// normalize-outlook: convierte eventos de Graph calendarView/delta al item\n// normalizado {op, sourceKey, sourceId, start, end, timeZone}. Anti-bucle + delete.\nconst SOURCE_KEY = 'outlook:o1';\nconst DEFAULT_TZ = 'America/Bogota';\nconst out = [];\n\n// La respuesta de delta llega como un objeto con .value (array). Segun como n8n\n// entregue el body, puede venir un solo item con json.value o varios items planos.\nlet events = [];\nfor (const item of items) {\n  const j = item.json || {};\n  if (Array.isArray(j.value)) {\n    events = events.concat(j.value);\n  } else if (j.id || j['@removed']) {\n    events.push(j);\n  }\n}\n\nfor (const ev of events) {\n  // --- Mapeo a delete: en calendarView/delta los borrados llegan SOLO como @removed.\n  // NOTA: @removed tambien incluye eventos que SALIERON del rango de fechas; sin\n  // deltaToken persistido no se distingue un borrado real de un \"fuera de rango\".\n  // Esto puede borrar espejos validos -> ver residualRisks / IMPORT.md.\n  if (ev['@removed']) {\n    if (!ev.id) { continue; }\n    out.push({ json: {\n      op: 'delete',\n      sourceKey: SOURCE_KEY,\n      sourceId: String(ev.id),\n      start: null,\n      end: null,\n      timeZone: DEFAULT_TZ\n    }});\n    continue;\n  }\n\n  // --- ANTI-BUCLE: descartar espejos.\n  // Marca primaria: categories incluye 'BusySync'. Marca secundaria (mas robusta,\n  // por si el usuario edita categorias): subject === 'Ocupado'. La extended property\n  // busySyncSourceId no viene en delta sin $expand, por eso reforzamos con subject.\n  const cats = Array.isArray(ev.categories) ? ev.categories : [];\n  const isMirror = (cats.indexOf('BusySync') !== -1) || (ev.subject === 'Ocupado');\n  if (isMirror) {\n    continue;\n  }\n\n  // --- v1: ignorar all-day (sin dateTime) ---\n  if (ev.isAllDay === true) { continue; }\n  const startDT = ev.start && ev.start.dateTime;\n  const endDT = ev.end && ev.end.dateTime;\n  if (!startDT || !endDT) { continue; }\n\n  // Graph entrega dateTime sin offset + timeZone aparte (Windows tz o el del header).\n  const tz = (ev.start && ev.start.timeZone) || DEFAULT_TZ;\n\n  out.push({ json: {\n    op: 'upsert',\n    sourceKey: SOURCE_KEY,\n    sourceId: String(ev.id),\n    start: startDT,\n    end: endDT,\n    timeZone: tz\n  }});\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "Execute fanout-busy",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1360,
+        360
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_FANOUT_BUSY_WORKFLOW_ID",
+          "mode": "list",
+          "cachedResultName": "fanout-busy"
+        },
+        "mode": "each",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (1 min)": {
+      "main": [
+        [
+          {
+            "node": "Compute delta window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute delta window": {
+      "main": [
+        [
+          {
+            "node": "Graph calendarView delta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Graph calendarView delta": {
+      "main": [
+        [
+          {
+            "node": "normalize-outlook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "normalize-outlook": {
+      "main": [
+        [
+          {
+            "node": "Execute fanout-busy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
